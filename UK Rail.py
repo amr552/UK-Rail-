@@ -2,7 +2,7 @@
 Railway Sales Performance Streamlit App (OOP, beginner-friendly)
 
 Features:
-- Load a CSV (file uploader or default path /mnt/data/railway.csv if present)
+- Load the repository's fixed railway.csv; never use uploaded or synthetic data
 - Preprocessing (datetime parsing, fillna, drop duplicates)
 - Peak vs Off-Peak analysis
 - Top routes (overall / peak / off-peak)
@@ -12,7 +12,7 @@ Features:
 Edit: Change class methods or add new visualizer functions. Each section is small and independent.
 """
 
-import os
+from pathlib import Path
 from typing import Optional, Tuple
 import pandas as pd
 import numpy as np
@@ -30,17 +30,19 @@ class RailDataLoader:
         self.path = path
         self.df = None
 
-    def load(self, uploaded_file) -> pd.DataFrame:
-        """Load dataframe from uploaded_file (Streamlit) or fallback to self.path."""
-        if uploaded_file is not None:
-            self.df = pd.read_csv(uploaded_file)
-            #st.success("Loaded file from upload.").T
-        elif self.path and os.path.exists(self.path):
-            self.df = pd.read_csv(self.path)
-            st.success(f"Loaded file from {self.path}")
-        else:
-            st.warning("No file provided and default file not found. Generating sample dataset.")
-            self.df = self._generate_sample()
+    def load(self) -> pd.DataFrame:
+        """Load the original railway dataset beside this app. Fail closed."""
+        path = Path(self.path) if self.path else Path(__file__).resolve().with_name("railway.csv")
+        if not path.is_file():
+            raise FileNotFoundError("The bundled railway.csv dataset is missing.")
+        df = pd.read_csv(path)
+        required = {"Transaction ID", "Date of Purchase", "Time of Purchase", "Purchase Type", "Payment Method",
+                    "Railcard", "Ticket Class", "Ticket Type", "Price", "Departure Station", "Arrival Destination",
+                    "Date of Journey", "Departure Time", "Arrival Time", "Actual Arrival Time", "Journey Status",
+                    "Reason for Delay", "Refund Request"}
+        if not required.issubset(df.columns) or df.empty:
+            raise ValueError("The bundled railway dataset is missing required columns or rows.")
+        self.df = df
         return self.df
 
     def preprocess(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -99,38 +101,6 @@ class RailDataLoader:
         df["Price"] = pd.to_numeric(df["Price"], errors="coerce").fillna(0.0)
 
         return df
-
-    def _generate_sample(self, n=400) -> pd.DataFrame:
-        """Generate a small sample dataset with expected columns for development/testing."""
-        rng = np.random.default_rng(42)
-        dates = pd.date_range("2024-01-01", periods=30)
-        stations = ["London Kings Cross", "York", "Liverpool Lime Street", "Manchester Piccadilly", "Bristol Temple Meads"]
-        ticket_types = ["Advance", "Anytime", "Off-Peak"]
-        journey_status = ["On Time", "Delayed", "Cancelled"]
-        payment_methods = ["Card", "Cash", "Mobile"]
-        railcards = ["None", "16-25 Railcard", "Senior Railcard"]
-
-        data = {
-            "Date of Purchase": rng.choice(dates, n),
-            "Date of Journey": rng.choice(dates, n),
-            "Departure Time": rng.integers(0, 23, n).astype(str) + ":00",
-            "Departure Station": rng.choice(stations, n),
-            "Arrival Destination": rng.choice(stations, n),
-            "Ticket Type": rng.choice(ticket_types, n),
-            "Price": np.round(rng.normal(50, 15, n), 2).clip(5),
-            "Railcard": rng.choice(railcards, n),
-            "Refund Request": rng.choice(["Yes", "No"], n, p=[0.15, 0.85]),
-            "Journey Status": rng.choice(journey_status, n, p=[0.8, 0.15, 0.05]),
-            "Payment Method": rng.choice(payment_methods, n),
-            "Reason for Delay": rng.choice(["Signal failure", "Weather", "Rolling stock", "Staffing"], n),
-        }
-        df = pd.DataFrame(data)
-        # add Departure Hour computed from Departure Time
-        df["Departure DateTime"] = pd.to_datetime(df["Date of Journey"].astype(str) + " " + df["Departure Time"], errors="coerce")
-        df["Departure Hour"] = df["Departure DateTime"].dt.hour.fillna(-1).astype(int)
-        df["Full Journey"] = df["Departure Station"] + " to " + df["Arrival Destination"]
-        return df
-
 
 # ---------- Analyzer ----------
 class RailAnalyzer:
@@ -370,7 +340,7 @@ class RailVisualizer:
 # ---------- Streamlit App ----------
 class RailDashboardApp:
     def __init__(self):
-        self.loader = RailDataLoader(path="/railway.csv")  # default path (edit as needed)
+        self.loader = RailDataLoader(path=Path(__file__).resolve().with_name("railway.csv"))
         self.visualizer = RailVisualizer()
         self.analyzer = None
         self.df = None
@@ -379,10 +349,15 @@ class RailDashboardApp:
         st.title("NATIONAL RAIL | Sales Performance")
         #st.caption("Interactive dashboard — organized with OOP (easy to edit)")
 
-        # Sidebar: file upload and options
+        # The dataset is bundled with this project; uploading is intentionally disabled.
         st.sidebar.header("Data & Controls")
-        uploaded_file = st.sidebar.file_uploader("Upload railway CSV", type=["csv"])
-        df_loaded = self.loader.load(uploaded_file)
+        st.sidebar.caption("Original railway dataset (bundled with the app)")
+        try:
+            df_loaded = self.loader.load()
+        except (OSError, ValueError, pd.errors.ParserError) as exc:
+            st.error(f"Cannot load the original railway dataset: {exc}")
+            st.stop()
+            return
         self.df = self.loader.preprocess(df_loaded)
         self.analyzer = RailAnalyzer(self.df)
 
